@@ -1,0 +1,1361 @@
+-- NOVE Adana RP v8 | FPS Boost + Lag Fix + Smart AI (50 Stud Aimlock)
+if not game:IsLoaded() then game.Loaded:Wait() end
+task.wait(0.3)
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+local Lighting = game:GetService("Lighting")
+local LocalPlayer = Players.LocalPlayer
+if not LocalPlayer then
+    Players:GetPropertyChangedSignal("LocalPlayer"):Wait()
+    LocalPlayer = Players.LocalPlayer
+end
+local PlayerGui = LocalPlayer:WaitForChild("PlayerGui", 10)
+
+local guiParent = PlayerGui
+pcall(function()
+    local h = gethui()
+    if h then guiParent = h end
+end)
+pcall(function()
+    for _, v in ipairs(guiParent:GetChildren()) do
+        if v.Name == "NOVE" then v:Destroy() end
+    end
+end)
+
+-- SETTINGS
+local Settings = {
+    WalkSpeed = 31,
+    LockEnter = 5,          -- bu mesafe içinde kilitlen
+    LockExit = 50,          -- bu mesafe dışına çıkınca bırak (50 stud)
+    AimlockPart = "Head",
+    SmoothMin = 0.28,
+    SmoothMax = 0.72,
+    PredictMultiplier = 0.15,
+    ThreatRange = 25,
+    SwitchWarmup = 0.12,
+    KillSwitchDelay = 0.05,
+    FpsCap = 240,
+    Accent = Color3.fromRGB(56, 189, 248),
+    Accent2 = Color3.fromRGB(139, 92, 246),
+    Bg = Color3.fromRGB(11, 16, 26),
+    Bg2 = Color3.fromRGB(17, 24, 39),
+    Card = Color3.fromRGB(24, 34, 52),
+    Border = Color3.fromRGB(45, 55, 75),
+    Text = Color3.fromRGB(241, 245, 249),
+    Muted = Color3.fromRGB(148, 163, 184),
+    Green = Color3.fromRGB(34, 197, 94),
+    Amber = Color3.fromRGB(251, 191, 36),
+    Red = Color3.fromRGB(248, 113, 113),
+}
+
+local G = {
+    WalkSpeed = true,
+    ESP = true,
+    Aimlock = true,
+    SmartAI = true,
+    Predictive = true,
+    AdaptiveSmooth = true,
+    FPSBoost = false,
+    LagFix = false,
+}
+
+-- HELPERS
+local function getChar() return LocalPlayer.Character end
+local function getHRP()
+    local c = getChar()
+    return c and c:FindFirstChild("HumanoidRootPart")
+end
+local function getHum()
+    local c = getChar()
+    return c and c:FindFirstChildOfClass("Humanoid")
+end
+local function onClick(btn, fn)
+    local last = 0
+    local function fire()
+        if tick() - last < 0.2 then return end
+        last = tick()
+        pcall(fn)
+    end
+    pcall(function() btn.Activated:Connect(fire) end)
+    pcall(function() btn.MouseButton1Click:Connect(fire) end)
+end
+
+-- ==================== FPS BOOST ====================
+local FPSState = { active = false, savedQuality = nil, savedCap = nil }
+
+local function enableFPSBoost()
+    if FPSState.active then return end
+    FPSState.active = true
+    FPSState.savedQuality = settings().Rendering.QualityLevel
+    pcall(function() settings().Rendering.QualityLevel = Enum.QualityLevel.Level01 end)
+    pcall(function() settings().Rendering.MeshPartDetailLevel = Enum.MeshPartDetailLevel.Level01 end)
+    pcall(function() setfpscap(Settings.FpsCap) end)
+    pcall(function()
+        local vim = game:GetService("VirtualInputManager") -- placeholder
+    end)
+    -- ClientAnimatorThrottling kapat (fizik optimizasyonu)
+    pcall(function()
+        sethiddenproperty(workspace, "ClientAnimatorThrottling", Enum.ClientAnimatorThrottlingMode.Disabled)
+    end)
+    print("[NOVE] FPS Boost aktif")
+end
+
+local function disableFPSBoost()
+    if not FPSState.active then return end
+    FPSState.active = false
+    if FPSState.savedQuality then
+        pcall(function() settings().Rendering.QualityLevel = FPSState.savedQuality end)
+    end
+    pcall(function() setfpscap(60) end)
+    print("[NOVE] FPS Boost kapatıldı")
+end
+
+-- ==================== LAG FIX ====================
+local LagState = { active = false, savedLighting = {}, cleanedParts = 0, cleanedParticles = 0 }
+
+local function enableLagFix()
+    if LagState.active then return end
+    LagState.active = true
+    -- Işıklandırma optimizasyonu
+    pcall(function()
+        LagState.savedLighting.GlobalShadows = Lighting.GlobalShadows
+        LagState.savedLighting.FogEnd = Lighting.FogEnd
+        LagState.savedLighting.Ambient = Lighting.Ambient
+        LagState.savedLighting.OutdoorAmbient = Lighting.OutdoorAmbient
+        Lighting.GlobalShadows = false
+        Lighting.FogEnd = 9e9
+        Lighting.Ambient = Color3.fromRGB(0, 0, 0)
+        Lighting.OutdoorAmbient = Color3.fromRGB(0, 0, 0)
+        Lighting.ShadowSoftness = 0
+        Lighting.EnvironmentDiffuseScale = 0
+        Lighting.EnvironmentSpecularScale = 0
+        for _, obj in ipairs(Lighting:GetChildren()) do
+            if obj:IsA("PostEffect") then obj.Enabled = false end
+            if obj:IsA("Atmosphere") then
+                obj.Density = 0; obj.Haze = 0; obj.Glare = 0
+            end
+            if obj:IsA("Sky") then
+                obj.StarCount = 0
+                obj.SunAngularSize = 0
+                obj.MoonAngularSize = 0
+            end
+        end
+    end)
+    -- Parçacık ve doku temizliği (chunked)
+    task.spawn(function()
+        local count = 0
+        for _, obj in ipairs(workspace:GetDescendants()) do
+            if obj:IsA("ParticleEmitter") or obj:IsA("Smoke") or obj:IsA("Fire") or obj:IsA("Sparkles") then
+                pcall(function() obj.Enabled = false end)
+                LagState.cleanedParticles = LagState.cleanedParticles + 1
+            elseif obj:IsA("Texture") or obj:IsA("Decal") then
+                pcall(function() obj.Transparency = 1 end)
+                LagState.cleanedParts = LagState.cleanedParts + 1
+            elseif obj:IsA("BasePart") then
+                pcall(function()
+                    obj.CastShadow = false
+                    obj.Material = Enum.Material.SmoothPlastic
+                end)
+                LagState.cleanedParts = LagState.cleanedParts + 1
+            end
+            count = count + 1
+            if count % 200 == 0 then task.wait() end
+        end
+        print("[NOVE] Lag Fix: " .. LagState.cleanedParts .. " parça, " .. LagState.cleanedParticles .. " parçacık temizlendi")
+    end)
+    -- Yeni eklenen objeler için dinleyici
+    workspace.DescendantAdded:Connect(function(obj)
+        if not LagState.active then return end
+        if obj:IsA("ParticleEmitter") or obj:IsA("Smoke") or obj:IsA("Fire") or obj:IsA("Sparkles") then
+            pcall(function() obj.Enabled = false end)
+        elseif obj:IsA("Texture") or obj:IsA("Decal") then
+            pcall(function() obj.Transparency = 1 end)
+        elseif obj:IsA("BasePart") then
+            pcall(function() obj.CastShadow = false end)
+        end
+    end)
+    -- Terrain su optimizasyonu
+    pcall(function()
+        local t = workspace:FindFirstChildOfClass("Terrain")
+        if t then
+            t.WaterWaveSize = 0
+            t.WaterWaveSpeed = 0
+            t.WaterReflectance = 0
+            t.WaterTransparency = 1
+            t.Decoration = false
+        end
+    end)
+    print("[NOVE] Lag Fix aktif")
+end
+
+local function disableLagFix()
+    if not LagState.active then return end
+    LagState.active = false
+    pcall(function()
+        if LagState.savedLighting.GlobalShadows ~= nil then
+            Lighting.GlobalShadows = LagState.savedLighting.GlobalShadows
+        end
+        if LagState.savedLighting.FogEnd ~= nil then
+            Lighting.FogEnd = LagState.savedLighting.FogEnd
+        end
+        if LagState.savedLighting.Ambient ~= nil then
+            Lighting.Ambient = LagState.savedLighting.Ambient
+        end
+        if LagState.savedLighting.OutdoorAmbient ~= nil then
+            Lighting.OutdoorAmbient = LagState.savedLighting.OutdoorAmbient
+        end
+        for _, obj in ipairs(Lighting:GetChildren()) do
+            if obj:IsA("PostEffect") then obj.Enabled = true end
+        end
+    end)
+    print("[NOVE] Lag Fix kapatıldı (tam geri yükleme için yeniden katıl)")
+end
+
+-- WALKSPEED
+local function enforceWalkSpeed()
+    if not G.WalkSpeed then return end
+    local hum = getHum()
+    if hum and math.abs(hum.WalkSpeed - Settings.WalkSpeed) > 0.1 then
+        pcall(function() hum.WalkSpeed = Settings.WalkSpeed end)
+    end
+end
+RunService.Stepped:Connect(enforceWalkSpeed)
+RunService.Heartbeat:Connect(enforceWalkSpeed)
+
+-- ESP
+local espData = {}
+local function removeESP(p)
+    if espData[p] then
+        for _, v in pairs(espData[p]) do
+            if typeof(v) == "Instance" and v.Destroy then pcall(function() v:Destroy() end) end
+        end
+        espData[p] = nil
+    end
+end
+local function cleanAllESP() for p in pairs(espData) do removeESP(p) end end
+
+local function createESP(p)
+    if p == LocalPlayer or not p.Character then return end
+    local char = p.Character
+    local head = char:FindFirstChild("Head")
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    if not head or not hum or hum.Health <= 0 then return end
+    if espData[p] and espData[p].char == char and espData[p].hl and espData[p].hl.Parent then return end
+    removeESP(p)
+    local hl = Instance.new("Highlight")
+    hl.Adornee = char
+    hl.FillColor = Settings.Accent
+    hl.OutlineColor = Settings.Accent
+    hl.FillTransparency = 0.5
+    hl.OutlineTransparency = 0
+    hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+    hl.Parent = char
+    local bb = Instance.new("BillboardGui")
+    bb.Adornee = head
+    bb.Size = UDim2.new(0, 160, 0, 40)
+    bb.StudsOffset = Vector3.new(0, 3, 0)
+    bb.AlwaysOnTop = true
+    bb.MaxDistance = 500
+    bb.LightInfluence = 0
+    bb.Parent = head
+    local nl = Instance.new("TextLabel")
+    nl.Size = UDim2.new(1, 0, 0.5, 0)
+    nl.BackgroundTransparency = 1
+    nl.Text = p.DisplayName or p.Name
+    nl.TextColor3 = Settings.Accent
+    nl.Font = Enum.Font.GothamBold
+    nl.TextSize = 12
+    nl.TextStrokeTransparency = 0.5
+    nl.Active = false
+    nl.Parent = bb
+    local dl = Instance.new("TextLabel")
+    dl.Size = UDim2.new(1, 0, 0.5, 0)
+    dl.Position = UDim2.new(0, 0, 0.5, 0)
+    dl.BackgroundTransparency = 1
+    dl.TextColor3 = Color3.fromRGB(255, 255, 255)
+    dl.Font = Enum.Font.Gotham
+    dl.TextSize = 11
+    dl.Text = "0m"
+    dl.Active = false
+    dl.Parent = bb
+    espData[p] = {hl = hl, bb = bb, char = char, nl = nl, dl = dl}
+end
+
+local function updateESP()
+    local myHRP = getHRP()
+    local active = {}
+    for _, p in pairs(Players:GetPlayers()) do
+        if p ~= LocalPlayer and p.Character then
+            local head = p.Character:FindFirstChild("Head")
+            local hum = p.Character:FindFirstChildOfClass("Humanoid")
+            if head and hum and hum.Health > 0 then
+                active[p] = true
+                local d = espData[p]
+                if d and d.char == p.Character and d.bb and d.bb.Parent then
+                    if d.dl and d.dl.Parent and myHRP then
+                        local tHRP = p.Character:FindFirstChild("HumanoidRootPart")
+                        if tHRP then
+                            d.dl.Text = math.floor((myHRP.Position - tHRP.Position).Magnitude) .. "m"
+                        end
+                    end
+                else
+                    removeESP(p)
+                    createESP(p)
+                end
+            end
+        end
+    end
+    for p in pairs(espData) do
+        if not active[p] then removeESP(p) end
+    end
+end
+
+-- ==================== SMART AIMLOCK AI (50 Stud) ====================
+local aimTarget = nil
+local aimLocked = false
+local switchWarmup = 0
+local threatCount = 0
+local killCount = 0
+local lastTargetHealth = 100
+local targetLostTimer = 0
+
+local function isValidTarget(p)
+    if p == LocalPlayer or not p.Character or not p.Character.Parent then return false end
+    local hum = p.Character:FindFirstChildOfClass("Humanoid")
+    if not hum or hum.Health <= 0 then return false end
+    if hum:GetState() == Enum.HumanoidStateType.Dead then return false end
+    return true
+end
+
+local function getDistanceTo(p)
+    local myHRP = getHRP()
+    local tHRP = p and p.Character and p.Character:FindFirstChild("HumanoidRootPart")
+    if not myHRP or not tHRP then return math.huge end
+    return (myHRP.Position - tHRP.Position).Magnitude
+end
+
+-- GELİŞMİŞ SKOR: 8 faktör
+local function engagementScore(p)
+    local myHRP = getHRP()
+    local tHRP = p.Character and p.Character:FindFirstChild("HumanoidRootPart")
+    local hum = p.Character and p.Character:FindFirstChildOfClass("Humanoid")
+    if not myHRP or not tHRP or not hum or hum.Health <= 0 then return -math.huge end
+
+    -- 1. Mesafe (yakın = iyi)
+    local dist = (myHRP.Position - tHRP.Position).Magnitude
+    local distScore = math.clamp(1 - dist / 50, 0, 1) * 0.30
+
+    -- 2. HP düşük (bitirmesi kolay)
+    local hpRatio = hum.Health / math.max(1, hum.MaxHealth)
+    local hpScore = (1 - hpRatio) * 0.25
+
+    -- 3. Bize yaklaşıyor mu (tehdit)
+    local vel = tHRP.AssemblyLinearVelocity
+    local toMe = (myHRP.Position - tHRP.Position).Unit
+    local approach = vel:Dot(toMe)
+    local approachScore = math.clamp(approach / 30, 0, 1) * 0.15
+
+    -- 4. Hedefin hızı (kaçmasın)
+    local speedScore = math.min(vel.Magnitude / 40, 1) * 0.10
+
+    -- 5. Kilitli kaldıysa öncelik
+    local stickyScore = (p == aimTarget) and 0.10 or 0
+
+    -- 6. Kameraya yakınlık
+    local cam = workspace.CurrentCamera
+    local camScore = 0
+    if cam then
+        local head = p.Character:FindFirstChild("Head")
+        if head then
+            local toHead = (head.Position - cam.CFrame.Position).Unit
+            local dot = toHead:Dot(cam.CFrame.LookVector)
+            camScore = math.clamp(dot, 0, 1) * 0.10
+        end
+    end
+
+    -- 7. GÖRÜŞ HATTI (yeni): duvar arkasındaysa skoru düşür
+    local losScore = 0
+    if cam then
+        local head = p.Character:FindFirstChild("Head")
+        if head then
+            local params = RaycastParams.new()
+            params.FilterType = Enum.RaycastFilterType.Exclude
+            params.FilterDescendantsInstances = {LocalPlayer.Character, p.Character}
+            local result = workspace:Raycast(cam.CFrame.Position, (head.Position - cam.CFrame.Position), params)
+            if not result then
+                losScore = 0.05
+            end
+        end
+    end
+
+    -- 8. TEHDİT YOĞUNLUĞU (yeni): etrafta çok düşman varsa öncelik
+    local densityScore = math.min(threatCount / 5, 1) * 0.05
+
+    return distScore + hpScore + approachScore + speedScore + stickyScore + camScore + losScore + densityScore
+end
+
+local function getSmartTarget()
+    local best, bestScore = nil, -math.huge
+    for _, p in pairs(Players:GetPlayers()) do
+        if isValidTarget(p) then
+            local score = engagementScore(p)
+            if score > bestScore then
+                bestScore = score
+                best = p
+            end
+        end
+    end
+    return best
+end
+
+local function getAnyClosest()
+    local myHRP = getHRP()
+    if not myHRP then return nil end
+    local closest, minDist = nil, math.huge
+    for _, p in pairs(Players:GetPlayers()) do
+        if isValidTarget(p) then
+            local d = getDistanceTo(p)
+            if d < minDist then
+                minDist = d
+                closest = p
+            end
+        end
+    end
+    return closest
+end
+
+local function getAimPosition(target)
+    local part = target.Character and target.Character:FindFirstChild(Settings.AimlockPart)
+    if not part then return nil end
+    local pos = part.Position
+    if G.Predictive then
+        local hrp = target.Character:FindFirstChild("HumanoidRootPart")
+        local myHRP = getHRP()
+        if hrp and myHRP then
+            local vel = hrp.AssemblyLinearVelocity
+            if vel.Magnitude > 2 then
+                local dist = (myHRP.Position - hrp.Position).Magnitude
+                local distFactor = math.clamp(1 - dist / 30, 0.2, 1)
+                pos = pos + vel * Settings.PredictMultiplier * distFactor
+            end
+        end
+    end
+    return pos
+end
+
+local function getAdaptiveSmooth(target)
+    if not G.AdaptiveSmooth then
+        return (Settings.SmoothMin + Settings.SmoothMax) / 2
+    end
+    local myHRP = getHRP()
+    local tHRP = target.Character and target.Character:FindFirstChild("HumanoidRootPart")
+    if not myHRP or not tHRP then return 0.5 end
+    local dist = (myHRP.Position - tHRP.Position).Magnitude
+    local distRatio = math.clamp(1 - dist / Settings.LockEnter, 0, 1)
+    local speed = tHRP.AssemblyLinearVelocity.Magnitude
+    local speedBoost = math.clamp(speed / 80, 0, 0.15)
+    local base = Settings.SmoothMin + (Settings.SmoothMax - Settings.SmoothMin) * distRatio
+    return math.clamp(base + speedBoost, 0, 1)
+end
+
+local function updateThreatCount()
+    local myHRP = getHRP()
+    if not myHRP then threatCount = 0; return end
+    local count = 0
+    for _, p in pairs(Players:GetPlayers()) do
+        if isValidTarget(p) then
+            if getDistanceTo(p) < Settings.ThreatRange then
+                count = count + 1
+            end
+        end
+    end
+    threatCount = count
+end
+
+local function handleTargetDeath()
+    if not aimTarget then return end
+    if isValidTarget(aimTarget) then
+        lastTargetHealth = aimTarget.Character:FindFirstChildOfClass("Humanoid").Health
+        targetLostTimer = 0
+        return
+    end
+    if targetLostTimer == 0 then
+        killCount = killCount + 1
+    end
+    targetLostTimer = targetLostTimer + 0.016
+    aimTarget = nil
+    aimLocked = false
+    local newTarget = G.SmartAI and getSmartTarget() or getAnyClosest()
+    if newTarget then
+        aimTarget = newTarget
+        switchWarmup = tick() + Settings.KillSwitchDelay
+    end
+end
+
+local function aimlockCore()
+    if not G.Aimlock then
+        aimLocked = false
+        aimTarget = nil
+        return
+    end
+    local cam = workspace.CurrentCamera
+    if not cam or cam.CameraType ~= Enum.CameraType.Custom then
+        aimLocked = false
+        return
+    end
+
+    handleTargetDeath()
+
+    if aimTarget then
+        if not isValidTarget(aimTarget) or getDistanceTo(aimTarget) > Settings.LockExit then
+            aimTarget = nil
+            aimLocked = false
+            targetLostTimer = 0
+        end
+    end
+
+    if not aimTarget then
+        aimTarget = G.SmartAI and getSmartTarget() or getAnyClosest()
+        if aimTarget then
+            switchWarmup = tick() + Settings.SwitchWarmup
+        end
+    end
+
+    if aimTarget then
+        local dist = getDistanceTo(aimTarget)
+        if dist <= Settings.LockEnter then
+            aimLocked = true
+            local aimPos = getAimPosition(aimTarget)
+            if aimPos then
+                local smooth = getAdaptiveSmooth(aimTarget)
+                if tick() < switchWarmup then
+                    smooth = smooth * 0.7
+                end
+                local targetCF = CFrame.lookAt(cam.CFrame.Position, aimPos)
+                cam.CFrame = cam.CFrame:Lerp(targetCF, smooth)
+            end
+        else
+            aimLocked = false
+        end
+    else
+        aimLocked = false
+    end
+end
+
+pcall(function()
+    RunService:BindToRenderStep("NOVE_Aimlock", Enum.RenderPriority.Camera.Value + 1, aimlockCore)
+end)
+RunService.Heartbeat:Connect(aimlockCore)
+
+-- ==================== UI ====================
+local Gui = Instance.new("ScreenGui")
+Gui.Name = "NOVE"
+Gui.ResetOnSpawn = false
+Gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+Gui.DisplayOrder = 999
+Gui.IgnoreGuiInset = false
+local parentOk = pcall(function() Gui.Parent = guiParent end)
+if not parentOk or not Gui.Parent then
+    pcall(function() Gui.Parent = PlayerGui end)
+end
+if not Gui.Parent then return end
+
+local Main = Instance.new("Frame")
+Main.Size = UDim2.new(0, 400, 0, 600)
+Main.Position = UDim2.new(0.5, -200, 0.5, -300)
+Main.BackgroundColor3 = Settings.Bg
+Main.BorderSizePixel = 0
+Main.Active = true
+Main.Parent = Gui
+Instance.new("UICorner", Main).CornerRadius = UDim.new(0, 16)
+local mg = Instance.new("UIGradient", Main)
+mg.Color = ColorSequence.new({ColorSequenceKeypoint.new(0, Settings.Bg2), ColorSequenceKeypoint.new(1, Settings.Bg)})
+mg.Rotation = 135
+local ms = Instance.new("UIStroke", Main)
+ms.Color = Settings.Border
+ms.Thickness = 1
+
+local uiScale = Instance.new("UIScale", Main)
+local function autoScale()
+    local cam = workspace.CurrentCamera
+    if not cam then return end
+    local vp = cam.ViewportSize
+    if not vp then return end
+    local s = 1
+    if vp.X < 800 then s = math.max(0.65, vp.X / 800) end
+    if vp.Y < 700 then s = math.min(s, math.max(0.65, vp.Y / 700)) end
+    uiScale.Scale = s
+end
+pcall(autoScale)
+task.spawn(function()
+    local cam = workspace.CurrentCamera
+    if not cam then
+        local ok, c = pcall(function() return workspace:WaitForChild("Camera", 5) end)
+        if ok and c then cam = c end
+    end
+    if cam then
+        pcall(function() cam:GetPropertyChangedSignal("ViewportSize"):Connect(autoScale) end)
+    end
+end)
+
+-- HEADER
+local Header = Instance.new("Frame")
+Header.Size = UDim2.new(1, 0, 0, 60)
+Header.BackgroundTransparency = 1
+Header.Active = true
+Header.Parent = Main
+
+local logo = Instance.new("Frame")
+logo.Size = UDim2.new(0, 32, 0, 32)
+logo.Position = UDim2.new(0, 20, 0, 14)
+logo.BackgroundColor3 = Settings.Accent
+logo.BorderSizePixel = 0
+logo.Active = false
+logo.Parent = Header
+Instance.new("UICorner", logo).CornerRadius = UDim.new(0, 8)
+local logoGrad = Instance.new("UIGradient", logo)
+logoGrad.Color = ColorSequence.new(Settings.Accent, Settings.Accent2)
+local lt = Instance.new("TextLabel")
+lt.Size = UDim2.fromScale(1, 1)
+lt.BackgroundTransparency = 1
+lt.Text = "N"
+lt.TextColor3 = Color3.fromRGB(255, 255, 255)
+lt.Font = Enum.Font.GothamBlack
+lt.TextSize = 18
+lt.Active = false
+lt.Parent = logo
+
+local title = Instance.new("TextLabel")
+title.Size = UDim2.new(0, 200, 0, 18)
+title.Position = UDim2.new(0, 62, 0, 16)
+title.BackgroundTransparency = 1
+title.Text = "NOVE"
+title.TextColor3 = Settings.Text
+title.Font = Enum.Font.GothamBold
+title.TextSize = 14
+title.TextXAlignment = Enum.TextXAlignment.Left
+title.Active = false
+title.Parent = Header
+
+local sub = Instance.new("TextLabel")
+sub.Size = UDim2.new(0, 200, 0, 14)
+sub.Position = UDim2.new(0, 62, 0, 32)
+sub.BackgroundTransparency = 1
+sub.Text = "Adana RP · Performance + AI"
+sub.TextColor3 = Settings.Muted
+sub.Font = Enum.Font.Gotham
+sub.TextSize = 10
+sub.TextXAlignment = Enum.TextXAlignment.Left
+sub.Active = false
+sub.Parent = Header
+
+local pill = Instance.new("Frame")
+pill.Size = UDim2.new(0, 80, 0, 22)
+pill.Position = UDim2.new(1, -120, 0, 19)
+pill.BackgroundColor3 = Settings.Green
+pill.BackgroundTransparency = 0.85
+pill.BorderSizePixel = 0
+pill.Active = false
+pill.Parent = Header
+Instance.new("UICorner", pill).CornerRadius = UDim.new(1, 0)
+local pillStroke = Instance.new("UIStroke", pill)
+pillStroke.Color = Settings.Green
+pillStroke.Thickness = 1
+pillStroke.Transparency = 0.6
+local pillText = Instance.new("TextLabel")
+pillText.Size = UDim2.fromScale(1, 1)
+pillText.BackgroundTransparency = 1
+pillText.Text = "SAFE"
+pillText.TextColor3 = Settings.Green
+pillText.Font = Enum.Font.GothamBold
+pillText.TextSize = 9
+pillText.Active = false
+pillText.Parent = pill
+
+local closeBtn = Instance.new("TextButton")
+closeBtn.Size = UDim2.new(0, 32, 0, 32)
+closeBtn.Position = UDim2.new(1, -44, 0, 14)
+closeBtn.BackgroundColor3 = Settings.Card
+closeBtn.Text = "×"
+closeBtn.TextColor3 = Settings.Muted
+closeBtn.Font = Enum.Font.GothamBold
+closeBtn.TextSize = 18
+closeBtn.AutoButtonColor = false
+closeBtn.Active = true
+closeBtn.Selectable = true
+closeBtn.Parent = Header
+Instance.new("UICorner", closeBtn).CornerRadius = UDim.new(0, 8)
+
+-- TAB BAR
+local TabBar = Instance.new("Frame")
+TabBar.Size = UDim2.new(1, -40, 0, 40)
+TabBar.Position = UDim2.new(0, 20, 0, 66)
+TabBar.BackgroundColor3 = Settings.Card
+TabBar.BackgroundTransparency = 0.5
+TabBar.BorderSizePixel = 0
+TabBar.Active = false
+TabBar.Parent = Main
+Instance.new("UICorner", TabBar).CornerRadius = UDim.new(0, 10)
+
+local TabLayout = Instance.new("UIListLayout", TabBar)
+TabLayout.FillDirection = Enum.FillDirection.Horizontal
+TabLayout.Padding = UDim.new(0, 4)
+TabLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+TabLayout.VerticalAlignment = Enum.VerticalAlignment.Center
+TabLayout.SortOrder = Enum.SortOrder.LayoutOrder
+
+local tabPad = Instance.new("UIPadding", TabBar)
+tabPad.PaddingLeft = UDim.new(0, 4)
+tabPad.PaddingRight = UDim.new(0, 4)
+tabPad.PaddingTop = UDim.new(0, 4)
+tabPad.PaddingBottom = UDim.new(0, 4)
+
+local pages = {}
+local tabs = {}
+local tabNames = {"combat", "movement", "ai", "perf"}
+local tabLabels = {combat = "COMBAT", movement = "MOVE", ai = "AI", perf = "PERF"}
+
+for i, name in ipairs(tabNames) do
+    local btn = Instance.new("TextButton")
+    btn.Size = UDim2.new(1/4, -3, 1, 0)
+    btn.BackgroundColor3 = Settings.Accent
+    btn.BackgroundTransparency = 1
+    btn.Text = tabLabels[name]
+    btn.TextColor3 = Settings.Muted
+    btn.Font = Enum.Font.GothamBold
+    btn.TextSize = 9
+    btn.AutoButtonColor = false
+    btn.Active = true
+    btn.Selectable = true
+    btn.LayoutOrder = i
+    btn.Parent = TabBar
+    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 7)
+    tabs[name] = btn
+    onClick(btn, function()
+        for n, b in pairs(tabs) do
+            if n == name then
+                TweenService:Create(b, TweenInfo.new(0.25), {BackgroundTransparency = 0, TextColor3 = Settings.Text}):Play()
+            else
+                TweenService:Create(b, TweenInfo.new(0.25), {BackgroundTransparency = 1, TextColor3 = Settings.Muted}):Play()
+            end
+        end
+        for n, pg in pairs(pages) do
+            pg.Visible = (n == name)
+        end
+    end)
+end
+
+local PageContainer = Instance.new("Frame")
+PageContainer.Size = UDim2.new(1, -40, 1, -180)
+PageContainer.Position = UDim2.new(0, 20, 0, 112)
+PageContainer.BackgroundTransparency = 1
+PageContainer.Active = false
+PageContainer.Parent = Main
+
+local function makePage(name)
+    local scroll = Instance.new("ScrollingFrame")
+    scroll.Size = UDim2.new(1, 0, 1, 0)
+    scroll.BackgroundTransparency = 1
+    scroll.BorderSizePixel = 0
+    scroll.ScrollBarThickness = 3
+    scroll.ScrollBarImageColor3 = Settings.Border
+    scroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+    scroll.Active = true
+    scroll.ScrollingDirection = Enum.ScrollingDirection.Y
+    scroll.Visible = false
+    scroll.Parent = PageContainer
+    local layout = Instance.new("UIListLayout", scroll)
+    layout.Padding = UDim.new(0, 6)
+    layout.SortOrder = Enum.SortOrder.LayoutOrder
+    layout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+        scroll.CanvasSize = UDim2.new(0, 0, 0, layout.AbsoluteContentSize.Y + 8)
+    end)
+    pages[name] = scroll
+end
+
+makePage("combat")
+makePage("movement")
+makePage("ai")
+makePage("perf")
+
+tabs.combat.BackgroundTransparency = 0
+tabs.combat.TextColor3 = Settings.Text
+pages.combat.Visible = true
+
+-- FLOAT
+local FloatBtn = Instance.new("TextButton")
+FloatBtn.Size = UDim2.new(0, 52, 0, 52)
+FloatBtn.Position = UDim2.new(0, 20, 0.5, -26)
+FloatBtn.BackgroundColor3 = Settings.Bg2
+FloatBtn.Text = "N"
+FloatBtn.TextColor3 = Settings.Accent
+FloatBtn.Font = Enum.Font.GothamBlack
+FloatBtn.TextSize = 22
+FloatBtn.Visible = false
+FloatBtn.AutoButtonColor = false
+FloatBtn.Active = true
+FloatBtn.Selectable = true
+FloatBtn.Parent = Gui
+Instance.new("UICorner", FloatBtn).CornerRadius = UDim.new(1, 0)
+local fbs = Instance.new("UIStroke", FloatBtn)
+fbs.Color = Settings.Accent
+fbs.Thickness = 1.5
+fbs.Transparency = 0.4
+
+local fbD, fbStart, fbS, fbW = false, nil, nil, false
+FloatBtn.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        fbD = true; fbW = false
+        fbStart = input.Position; fbS = FloatBtn.Position
+        local conn
+        conn = input.Changed:Connect(function()
+            if input.UserInputState == Enum.UserInputState.End then
+                fbD = false; if conn then conn:Disconnect() end
+            end
+        end)
+    end
+end)
+UserInputService.InputChanged:Connect(function(input)
+    if not fbD then return end
+    if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+        local d = input.Position - fbStart
+        if math.abs(d.X) > 5 or math.abs(d.Y) > 5 then fbW = true end
+        FloatBtn.Position = UDim2.new(fbS.X.Scale, fbS.X.Offset + d.X, fbS.Y.Scale, fbS.Y.Offset + d.Y)
+    end
+end)
+onClick(FloatBtn, function()
+    if fbW then return end
+    Main.Visible = true; FloatBtn.Visible = false
+end)
+onClick(closeBtn, function()
+    Main.Visible = false; FloatBtn.Visible = true
+end)
+
+-- DRAG
+local drag, dStart, sPos
+Header.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        drag = true; dStart = input.Position; sPos = Main.Position
+        local conn
+        conn = input.Changed:Connect(function()
+            if input.UserInputState == Enum.UserInputState.End then
+                drag = false; if conn then conn:Disconnect() end
+            end
+        end)
+    end
+end)
+UserInputService.InputChanged:Connect(function(input)
+    if not drag then return end
+    if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+        local d = input.Position - dStart
+        local vp = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(800, 600)
+        local nx = math.clamp(sPos.X.Offset + d.X, -Main.AbsoluteSize.X + 80, vp.X - 80)
+        local ny = math.clamp(sPos.Y.Offset + d.Y, 0, vp.Y - 40)
+        Main.Position = UDim2.new(sPos.X.Scale, nx, sPos.Y.Scale, ny)
+    end
+end)
+
+-- LOCK INDICATOR
+local LockIndicator = Instance.new("Frame")
+LockIndicator.Size = UDim2.new(0, 100, 0, 28)
+LockIndicator.Position = UDim2.new(0.5, -50, 0, 24)
+LockIndicator.BackgroundColor3 = Settings.Red
+LockIndicator.BackgroundTransparency = 0.15
+LockIndicator.BorderSizePixel = 0
+LockIndicator.Visible = false
+LockIndicator.Active = false
+LockIndicator.Parent = Gui
+Instance.new("UICorner", LockIndicator).CornerRadius = UDim.new(1, 0)
+local lockStroke = Instance.new("UIStroke", LockIndicator)
+lockStroke.Color = Settings.Red
+lockStroke.Thickness = 1.5
+
+local lockText = Instance.new("TextLabel", LockIndicator)
+lockText.Size = UDim2.fromScale(1, 1)
+lockText.BackgroundTransparency = 1
+lockText.Text = "● LOCKED"
+lockText.TextColor3 = Color3.fromRGB(255, 255, 255)
+lockText.Font = Enum.Font.GothamBold
+lockText.TextSize = 11
+lockText.Active = false
+
+-- KILL COUNTER
+local KillCounter = Instance.new("Frame")
+KillCounter.Size = UDim2.new(0, 80, 0, 26)
+KillCounter.Position = UDim2.new(0.5, -40, 0, 56)
+KillCounter.BackgroundColor3 = Settings.Card
+KillCounter.BackgroundTransparency = 0.15
+KillCounter.BorderSizePixel = 0
+KillCounter.Visible = true
+KillCounter.Active = false
+KillCounter.Parent = Gui
+Instance.new("UICorner", KillCounter).CornerRadius = UDim.new(1, 0)
+local killStroke = Instance.new("UIStroke", KillCounter)
+killStroke.Color = Settings.Amber
+killStroke.Thickness = 1
+
+local killText = Instance.new("TextLabel", KillCounter)
+killText.Size = UDim2.fromScale(1, 1)
+killText.BackgroundTransparency = 1
+killText.Text = "🎯 KILLS: 0"
+killText.TextColor3 = Settings.Amber
+killText.Font = Enum.Font.GothamBold
+killText.TextSize = 11
+killText.Active = false
+
+-- FACTORIES
+local function section(parent, icon, text)
+    local w = Instance.new("Frame")
+    w.Size = UDim2.new(1, 0, 0, 22)
+    w.BackgroundTransparency = 1
+    w.Active = false
+    w.Parent = parent
+    local l = Instance.new("TextLabel")
+    l.Size = UDim2.fromScale(1, 1)
+    l.BackgroundTransparency = 1
+    l.Text = icon .. "  " .. text
+    l.TextColor3 = Settings.Muted
+    l.Font = Enum.Font.GothamBold
+    l.TextSize = 10
+    l.TextXAlignment = Enum.TextXAlignment.Left
+    l.Active = false
+    l.Parent = w
+end
+
+local function toggle(parent, label, def, cb)
+    local r = Instance.new("TextButton")
+    r.Size = UDim2.new(1, 0, 0, 46)
+    r.BackgroundColor3 = Settings.Card
+    r.AutoButtonColor = false
+    r.Text = ""
+    r.Active = true
+    r.Selectable = true
+    r.Parent = parent
+    Instance.new("UICorner", r).CornerRadius = UDim.new(0, 10)
+    local l = Instance.new("TextLabel")
+    l.Size = UDim2.new(1, -70, 1, 0)
+    l.Position = UDim2.new(0, 16, 0, 0)
+    l.BackgroundTransparency = 1
+    l.Text = label
+    l.TextColor3 = Settings.Text
+    l.Font = Enum.Font.Gotham
+    l.TextSize = 13
+    l.TextXAlignment = Enum.TextXAlignment.Left
+    l.Active = false
+    l.Parent = r
+    local tr = Instance.new("Frame")
+    tr.Size = UDim2.new(0, 38, 0, 22)
+    tr.Position = UDim2.new(1, -52, 0.5, -11)
+    tr.BackgroundColor3 = Settings.Border
+    tr.Active = false
+    tr.Parent = r
+    Instance.new("UICorner", tr).CornerRadius = UDim.new(1, 0)
+    local k = Instance.new("Frame")
+    k.Size = UDim2.new(0, 18, 0, 18)
+    k.Position = UDim2.new(0, 2, 0.5, -9)
+    k.BackgroundColor3 = Settings.Muted
+    k.Active = false
+    k.Parent = tr
+    Instance.new("UICorner", k).CornerRadius = UDim.new(1, 0)
+    local st = def
+    local function upd(a)
+        local i = a and TweenInfo.new(0.18, Enum.EasingStyle.Quad) or TweenInfo.new(0)
+        if st then
+            TweenService:Create(tr, i, {BackgroundColor3 = Settings.Accent}):Play()
+            TweenService:Create(k, i, {Position = UDim2.new(1, -20, 0.5, -9), BackgroundColor3 = Color3.fromRGB(255, 255, 255)}):Play()
+        else
+            TweenService:Create(tr, i, {BackgroundColor3 = Settings.Border}):Play()
+            TweenService:Create(k, i, {Position = UDim2.new(0, 2, 0.5, -9), BackgroundColor3 = Settings.Muted}):Play()
+        end
+    end
+    onClick(r, function()
+        st = not st; upd(true)
+        if cb then pcall(cb, st) end
+    end)
+    upd(false)
+end
+
+local function slider(parent, label, minV, maxV, def, cb, sfx)
+    local r = Instance.new("Frame")
+    r.Size = UDim2.new(1, 0, 0, 62)
+    r.BackgroundColor3 = Settings.Card
+    r.Active = false
+    r.Parent = parent
+    Instance.new("UICorner", r).CornerRadius = UDim.new(0, 10)
+    local l = Instance.new("TextLabel")
+    l.Size = UDim2.new(1, -70, 0, 20)
+    l.Position = UDim2.new(0, 16, 0, 8)
+    l.BackgroundTransparency = 1
+    l.Text = label
+    l.TextColor3 = Settings.Text
+    l.Font = Enum.Font.Gotham
+    l.TextSize = 13
+    l.TextXAlignment = Enum.TextXAlignment.Left
+    l.Active = false
+    l.Parent = r
+    local v = Instance.new("TextLabel")
+    v.Size = UDim2.new(0, 60, 0, 20)
+    v.Position = UDim2.new(1, -76, 0, 8)
+    v.BackgroundTransparency = 1
+    v.Text = tostring(def) .. (sfx or "")
+    v.TextColor3 = Settings.Accent
+    v.Font = Enum.Font.GothamBold
+    v.TextSize = 12
+    v.TextXAlignment = Enum.TextXAlignment.Right
+    v.Active = false
+    v.Parent = r
+    local tr = Instance.new("TextButton")
+    tr.Size = UDim2.new(1, -32, 0, 8)
+    tr.Position = UDim2.new(0, 16, 0, 40)
+    tr.BackgroundColor3 = Settings.Border
+    tr.AutoButtonColor = false
+    tr.Text = ""
+    tr.Active = true
+    tr.Selectable = true
+    tr.Parent = r
+    Instance.new("UICorner", tr).CornerRadius = UDim.new(1, 0)
+    local f = Instance.new("Frame")
+    f.Size = UDim2.new((def - minV) / (maxV - minV), 0, 1, 0)
+    f.BackgroundColor3 = Settings.Accent
+    f.BorderSizePixel = 0
+    f.Active = false
+    f.Parent = tr
+    Instance.new("UICorner", f).CornerRadius = UDim.new(1, 0)
+    local h = Instance.new("Frame")
+    h.Size = UDim2.new(0, 16, 0, 16)
+    h.Position = UDim2.new(1, -8, 0.5, -8)
+    h.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+    h.ZIndex = 5
+    h.Active = false
+    h.Parent = f
+    Instance.new("UICorner", h).CornerRadius = UDim.new(1, 0)
+    local hs = Instance.new("UIStroke", h)
+    hs.Color = Settings.Accent
+    hs.Thickness = 1.5
+    local function setVal(val)
+        val = math.clamp(val, minV, maxV)
+        f.Size = UDim2.new((val - minV) / (maxV - minV), 0, 1, 0)
+        v.Text = tostring(math.floor(val * 100) / 100) .. (sfx or "")
+        if cb then pcall(cb, val) end
+    end
+    local d = false
+    local function uf(inp)
+        local ap = tr.AbsolutePosition
+        local as = tr.AbsoluteSize
+        if as.X <= 0 then return end
+        setVal(minV + (maxV - minV) * math.clamp((inp.Position.X - ap.X) / as.X, 0, 1))
+    end
+    tr.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            d = true; uf(input)
+            local conn
+            conn = input.Changed:Connect(function()
+                if input.UserInputState == Enum.UserInputState.End then
+                    d = false; if conn then conn:Disconnect() end
+                end
+            end)
+        end
+    end)
+    UserInputService.InputChanged:Connect(function(input)
+        if not d then return end
+        if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+            uf(input)
+        end
+    end)
+end
+
+-- CONTENT
+-- COMBAT
+section(pages.combat, "👁", "VISUALS")
+toggle(pages.combat, "ESP (İsim + Mesafe)", G.ESP, function(s)
+    G.ESP = s
+    if not s then cleanAllESP() end
+end)
+
+section(pages.combat, "🎯", "AIMLOCK (50 Stud)")
+toggle(pages.combat, "Aimlock", G.Aimlock, function(s)
+    G.Aimlock = s
+    if not s then aimTarget = nil; aimLocked = false end
+end)
+slider(pages.combat, "Lock Enter (Kilitlen)", 2, 15, Settings.LockEnter, function(v) Settings.LockEnter = v end, "m")
+slider(pages.combat, "Lock Exit (Bırak)", 10, 100, Settings.LockExit, function(v) Settings.LockExit = v end, "m")
+
+-- MOVEMENT
+section(pages.movement, "💨", "SPEED")
+toggle(pages.movement, "WalkSpeed (31)", G.WalkSpeed, function(s)
+    G.WalkSpeed = s
+    if not s then
+        local hum = getHum()
+        if hum then hum.WalkSpeed = 16 end
+    end
+end)
+slider(pages.movement, "WalkSpeed", 16, 100, Settings.WalkSpeed, function(v) Settings.WalkSpeed = v end, "")
+
+-- AI
+section(pages.ai, "🧠", "SMART AI")
+toggle(pages.ai, "Smart Target (8 Faktör)", G.SmartAI, function(s) G.SmartAI = s end)
+toggle(pages.ai, "Predictive Aim (Tahmin)", G.Predictive, function(s) G.Predictive = s end)
+toggle(pages.ai, "Adaptive Smooth", G.AdaptiveSmooth, function(s) G.AdaptiveSmooth = s end)
+
+section(pages.ai, "⚙", "AI AYARLARI")
+slider(pages.ai, "Smooth Min (Yakın)", 0.05, 1, Settings.SmoothMin, function(v) Settings.SmoothMin = v end, "")
+slider(pages.ai, "Smooth Max (Yakın)", 0.05, 1, Settings.SmoothMax, function(v) Settings.SmoothMax = v end, "")
+slider(pages.ai, "Predict Multiplier", 0, 0.5, Settings.PredictMultiplier, function(v) Settings.PredictMultiplier = v end, "")
+slider(pages.ai, "Threat Range", 5, 50, Settings.ThreatRange, function(v) Settings.ThreatRange = v end, "m")
+slider(pages.ai, "Kill Switch Delay", 0, 0.5, Settings.KillSwitchDelay, function(v) Settings.KillSwitchDelay = v end, "s")
+
+section(pages.ai, "📊", "STATUS")
+local statusBox = Instance.new("Frame")
+statusBox.Size = UDim2.new(1, 0, 0, 150)
+statusBox.BackgroundColor3 = Settings.Card
+statusBox.Active = false
+statusBox.Parent = pages.ai
+Instance.new("UICorner", statusBox).CornerRadius = UDim.new(0, 10)
+
+local statusFps = Instance.new("TextLabel")
+statusFps.Size = UDim2.new(1, -20, 0, 20)
+statusFps.Position = UDim2.new(0, 16, 0, 10)
+statusFps.BackgroundTransparency = 1
+statusFps.Text = "FPS: 60"
+statusFps.TextColor3 = Settings.Muted
+statusFps.Font = Enum.Font.GothamBold
+statusFps.TextSize = 12
+statusFps.TextXAlignment = Enum.TextXAlignment.Left
+statusFps.Active = false
+statusFps.Parent = statusBox
+
+local statusAim = Instance.new("TextLabel")
+statusAim.Size = UDim2.new(1, -20, 0, 20)
+statusAim.Position = UDim2.new(0, 16, 0, 32)
+statusAim.BackgroundTransparency = 1
+statusAim.Text = "Aimlock: OFF"
+statusAim.TextColor3 = Settings.Muted
+statusAim.Font = Enum.Font.GothamBold
+statusAim.TextSize = 12
+statusAim.TextXAlignment = Enum.TextXAlignment.Left
+statusAim.Active = false
+statusAim.Parent = statusBox
+
+local statusTarget = Instance.new("TextLabel")
+statusTarget.Size = UDim2.new(1, -20, 0, 20)
+statusTarget.Position = UDim2.new(0, 16, 0, 54)
+statusTarget.BackgroundTransparency = 1
+statusTarget.Text = "Target: -"
+statusTarget.TextColor3 = Settings.Muted
+statusTarget.Font = Enum.Font.GothamBold
+statusTarget.TextSize = 12
+statusTarget.TextXAlignment = Enum.TextXAlignment.Left
+statusTarget.Active = false
+statusTarget.Parent = statusBox
+
+local statusThreat = Instance.new("TextLabel")
+statusThreat.Size = UDim2.new(1, -20, 0, 20)
+statusThreat.Position = UDim2.new(0, 16, 0, 76)
+statusThreat.BackgroundTransparency = 1
+statusThreat.Text = "Threats: 0"
+statusThreat.TextColor3 = Settings.Muted
+statusThreat.Font = Enum.Font.GothamBold
+statusThreat.TextSize = 12
+statusThreat.TextXAlignment = Enum.TextXAlignment.Left
+statusThreat.Active = false
+statusThreat.Parent = statusBox
+
+local statusKills = Instance.new("TextLabel")
+statusKills.Size = UDim2.new(1, -20, 0, 20)
+statusKills.Position = UDim2.new(0, 16, 0, 98)
+statusKills.BackgroundTransparency = 1
+statusKills.Text = "Kills: 0"
+statusKills.TextColor3 = Settings.Amber
+statusKills.Font = Enum.Font.GothamBold
+statusKills.TextSize = 12
+statusKills.TextXAlignment = Enum.TextXAlignment.Left
+statusKills.Active = false
+statusKills.Parent = statusBox
+
+local threatBar = Instance.new("Frame")
+threatBar.Size = UDim2.new(1, -32, 0, 4)
+threatBar.Position = UDim2.new(0, 16, 0, 128)
+threatBar.BackgroundColor3 = Settings.Border
+threatBar.BorderSizePixel = 0
+threatBar.Active = false
+threatBar.Parent = statusBox
+Instance.new("UICorner", threatBar).CornerRadius = UDim.new(1, 0)
+
+local threatFill = Instance.new("Frame")
+threatFill.Size = UDim2.new(0, 0, 1, 0)
+threatFill.BackgroundColor3 = Settings.Green
+threatFill.BorderSizePixel = 0
+threatFill.Active = false
+threatFill.Parent = threatBar
+Instance.new("UICorner", threatFill).CornerRadius = UDim.new(1, 0)
+
+-- PERF
+section(pages.perf, "⚡", "PERFORMANCE")
+toggle(pages.perf, "FPS Boost (Level01 + 240 Cap)", G.FPSBoost, function(s)
+    G.FPSBoost = s
+    if s then enableFPSBoost() else disableFPSBoost() end
+end)
+toggle(pages.perf, "Lag Fix (Temizlik + Işık)", G.LagFix, function(s)
+    G.LagFix = s
+    if s then enableLagFix() else disableLagFix() end
+end)
+
+section(pages.perf, "⚙", "AYARLAR")
+slider(pages.perf, "FPS Cap", 60, 300, Settings.FpsCap, function(v)
+    Settings.FpsCap = v
+    if FPSState.active then pcall(function() setfpscap(v) end) end
+end, " FPS")
+
+section(pages.perf, "📊", "DURUM")
+local perfStatusBox = Instance.new("Frame")
+perfStatusBox.Size = UDim2.new(1, 0, 0, 80)
+perfStatusBox.BackgroundColor3 = Settings.Card
+perfStatusBox.Active = false
+perfStatusBox.Parent = pages.perf
+Instance.new("UICorner", perfStatusBox).CornerRadius = UDim.new(0, 10)
+
+local perfFpsLabel = Instance.new("TextLabel")
+perfFpsLabel.Size = UDim2.new(1, -20, 0, 20)
+perfFpsLabel.Position = UDim2.new(0, 16, 0, 10)
+perfFpsLabel.BackgroundTransparency = 1
+perfFpsLabel.Text = "FPS Boost: OFF"
+perfFpsLabel.TextColor3 = Settings.Muted
+perfFpsLabel.Font = Enum.Font.GothamBold
+perfFpsLabel.TextSize = 12
+perfFpsLabel.TextXAlignment = Enum.TextXAlignment.Left
+perfFpsLabel.Active = false
+perfFpsLabel.Parent = perfStatusBox
+
+local perfLagLabel = Instance.new("TextLabel")
+perfLagLabel.Size = UDim2.new(1, -20, 0, 20)
+perfLagLabel.Position = UDim2.new(0, 16, 0, 32)
+perfLagLabel.BackgroundTransparency = 1
+perfLagLabel.Text = "Lag Fix: OFF"
+perfLagLabel.TextColor3 = Settings.Muted
+perfLagLabel.Font = Enum.Font.GothamBold
+perfLagLabel.TextSize = 12
+perfLagLabel.TextXAlignment = Enum.TextXAlignment.Left
+perfLagLabel.Active = false
+perfLagLabel.Parent = perfStatusBox
+
+local perfCleanLabel = Instance.new("TextLabel")
+perfCleanLabel.Size = UDim2.new(1, -20, 0, 20)
+perfCleanLabel.Position = UDim2.new(0, 16, 0, 54)
+perfCleanLabel.BackgroundTransparency = 1
+perfCleanLabel.Text = "Temizlenen: 0 obje"
+perfCleanLabel.TextColor3 = Settings.Muted
+perfCleanLabel.Font = Enum.Font.GothamBold
+perfCleanLabel.TextSize = 12
+perfCleanLabel.TextXAlignment = Enum.TextXAlignment.Left
+perfCleanLabel.Active = false
+perfCleanLabel.Parent = perfStatusBox
+
+-- STATUS UPDATE
+local function updateStatusDisplay()
+    local aimStatus = "OFF"
+    local aimColor = Settings.Muted
+    if G.Aimlock then
+        if aimLocked then
+            aimStatus = "LOCKED"
+            aimColor = Settings.Red
+        elseif aimTarget then
+            aimStatus = "TRACKING"
+            aimColor = Settings.Amber
+        else
+            aimStatus = "READY"
+            aimColor = Settings.Accent
+        end
+    end
+    statusAim.Text = "Aimlock: " .. aimStatus
+    statusAim.TextColor3 = aimColor
+
+    if aimTarget and aimTarget.Character then
+        local name = aimTarget.DisplayName or aimTarget.Name
+        local hum = aimTarget.Character:FindFirstChildOfClass("Humanoid")
+        local hp = hum and math.floor(hum.Health) or 0
+        local dist = math.floor(getDistanceTo(aimTarget))
+        statusTarget.Text = "Target: " .. name .. " (" .. dist .. "m, " .. hp .. " HP)"
+        statusTarget.TextColor3 = aimLocked and Settings.Red or Settings.Amber
+    else
+        statusTarget.Text = "Target: -"
+        statusTarget.TextColor3 = Settings.Muted
+    end
+
+    statusThreat.Text = "Threats: " .. threatCount .. (threatCount > 0 and " ⚠" or "")
+    statusThreat.TextColor3 = threatCount > 0 and Settings.Amber or Settings.Muted
+
+    statusKills.Text = "Kills: " .. killCount
+    killText.Text = "🎯 KILLS: " .. killCount
+
+    local threatPct = math.min(threatCount / 5, 1)
+    threatFill.Size = UDim2.new(threatPct, 0, 1, 0)
+    if threatPct < 0.3 then
+        threatFill.BackgroundColor3 = Settings.Green
+    elseif threatPct < 0.7 then
+        threatFill.BackgroundColor3 = Settings.Amber
+    else
+        threatFill.BackgroundColor3 = Settings.Red
+    end
+
+    if threatCount > 0 and aimLocked then
+        pill.BackgroundColor3 = Settings.Red
+        pillStroke.Color = Settings.Red
+        pillText.Text = "COMBAT"
+        pillText.TextColor3 = Settings.Red
+    elseif threatCount > 0 then
+        pill.BackgroundColor3 = Settings.Amber
+        pillStroke.Color = Settings.Amber
+        pillText.Text = "DANGER"
+        pillText.TextColor3 = Settings.Amber
+    else
+        pill.BackgroundColor3 = Settings.Green
+        pillStroke.Color = Settings.Green
+        pillText.Text = "SAFE"
+        pillText.TextColor3 = Settings.Green
+    end
+
+    LockIndicator.Visible = aimLocked and G.Aimlock
+
+    -- Perf status
+    perfFpsLabel.Text = "FPS Boost: " .. (FPSState.active and "AKTİF" or "KAPALI")
+    perfFpsLabel.TextColor3 = FPSState.active and Settings.Green or Settings.Muted
+    perfLagLabel.Text = "Lag Fix: " .. (LagState.active and "AKTİF" or "KAPALI")
+    perfLagLabel.TextColor3 = LagState.active and Settings.Green or Settings.Muted
+    perfCleanLabel.Text = "Temizlenen: " .. (LagState.cleanedParts + LagState.cleanedParticles) .. " obje"
+end
+
+-- MAIN LOOP
+local fps, fc, ta = 60, 0, 0
+local threatTimer = 0
+
+RunService.Heartbeat:Connect(function(dt)
+    fc = fc + 1
+    ta = ta + dt
+    if ta >= 1 then
+        fps = math.floor(fc / ta)
+        fc = 0
+        ta = 0
+    end
+
+    threatTimer = threatTimer + dt
+    if threatTimer >= 0.3 then
+        threatTimer = 0
+        updateThreatCount()
+        updateStatusDisplay()
+    end
+
+    statusFps.Text = "FPS: " .. fps
+    statusFps.TextColor3 = fps >= 50 and Settings.Muted or (fps >= 30 and Settings.Amber or Settings.Red)
+
+    if G.ESP then pcall(updateESP) end
+end)
+
+LocalPlayer.CharacterAdded:Connect(function()
+    task.wait(0.5)
+    enforceWalkSpeed()
+end)
+
+print("[NOVE Adana RP v8] FPS Boost + Lag Fix + 50 Stud Aimlock Loaded")
